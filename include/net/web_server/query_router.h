@@ -348,8 +348,9 @@ struct query_router {
               rep = bad_request_response(r,
                                          serialize(value{{"error", e.what()}}));
             } catch (net::not_found_exception const& e) {
-              rep =
-                  not_found_response(r, serialize(value{{"error", e.what()}}));
+              auto body = e.payload_;
+              body["error"] = e.what();
+              rep = not_found_response(r, serialize(value{std::move(body)}));
             } catch (net::bad_request_exception const& e) {
               rep = bad_request_response(r,
                                          serialize(value{{"error", e.what()}}));
