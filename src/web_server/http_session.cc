@@ -1,5 +1,6 @@
 #include "net/web_server/http_session.h"
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -161,10 +162,12 @@ struct http_session {
 
     // This means they closed the connection
     if (ec == boost::beast::http::error::end_of_stream) {
+      *connection_closed_ = true;
       return derived().do_eof();
     }
 
     if (ec) {
+      *connection_closed_ = true;
       return fail(ec, "read");
     }
 
@@ -187,13 +190,14 @@ struct http_session {
     } else {
       auto& queue_entry = queue_.add_entry();
       if (settings_->http_req_cb_) {
-        settings_->http_req_cb_(
-            parser_.release(),
+        auto cb = web_server::http_res_cb_t{
             [self = derived().shared_from_this(),
              &queue_entry](web_server::http_res_t&& res) {
               std::visit(queue_entry, std::move(res));
-            },
-            derived().is_ssl());
+            }};
+        cb.connection_closed_ = connection_closed_;
+        settings_->http_req_cb_(parser_.release(), std::move(cb),
+                                derived().is_ssl());
       } else {
         queue_entry(
             not_found_response(parser_.release(), "No handler implemented"));
@@ -212,6 +216,7 @@ struct http_session {
 
     write_active_ = false;
     if (ec) {
+      *connection_closed_ = true;
       return fail(ec, "write");
     }
 
@@ -237,6 +242,8 @@ struct http_session {
 
   queue queue_;
   bool write_active_{false};
+  std::shared_ptr<std::atomic_bool> connection_closed_{
+      std::make_shared<std::atomic_bool>(false)};
 
   boost::beast::flat_buffer buffer_;
 

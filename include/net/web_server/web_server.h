@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -47,7 +48,10 @@ struct web_server {
   using http_res_t =
       std::variant<string_res_t, buffer_res_t, file_res_t, empty_res_t>;
 
-  using http_res_cb_t = std::function<void(http_res_t&&)>;
+  struct http_res_cb_t : public std::function<void(http_res_t&&)> {
+    using std::function<void(http_res_t&&)>::function;
+    std::shared_ptr<std::atomic_bool const> connection_closed_;
+  };
   using http_req_cb_t = std::function<void(http_req_t, http_res_cb_t, bool)>;
 
   using ws_msg_cb_t =
