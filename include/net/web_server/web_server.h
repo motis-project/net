@@ -1,11 +1,13 @@
 #pragma once
 
 #include <chrono>
+#include <concepts>
 #include <cstdint>
-#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <variant>
 
 #include "boost/asio/io_context.hpp"
@@ -48,9 +50,16 @@ struct web_server {
   using http_res_t =
       std::variant<string_res_t, buffer_res_t, file_res_t, empty_res_t>;
 
-  struct http_res_cb_t : public std::function<void(http_res_t&&)> {
-    using std::function<void(http_res_t&&)>::function;
-    std::shared_ptr<std::atomic_bool const> connection_closed_;
+  struct http_res_cb_t {
+    template <std::invocable<http_res_t&&> Fn>
+      requires(!std::same_as<std::remove_cvref_t<Fn>, http_res_cb_t>)
+    explicit(false) http_res_cb_t(Fn&& fn)
+        : send_response_{std::forward<Fn>(fn)} {}
+
+    void operator()(http_res_t&& res) const { send_response_(std::move(res)); }
+
+    std::function<void(http_res_t&&)> send_response_;
+    std::function<bool()> is_connection_closed_;
   };
   using http_req_cb_t = std::function<void(http_req_t, http_res_cb_t, bool)>;
 

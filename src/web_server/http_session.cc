@@ -162,12 +162,12 @@ struct http_session {
 
     // This means they closed the connection
     if (ec == boost::beast::http::error::end_of_stream) {
-      *connection_closed_ = true;
+      connection_closed_ = true;
       return derived().do_eof();
     }
 
     if (ec) {
-      *connection_closed_ = true;
+      connection_closed_ = true;
       return fail(ec, "read");
     }
 
@@ -195,7 +195,10 @@ struct http_session {
              &queue_entry](web_server::http_res_t&& res) {
               std::visit(queue_entry, std::move(res));
             }};
-        cb.connection_closed_ = connection_closed_;
+        cb.is_connection_closed_ = [weak_self = derived().weak_from_this()]() {
+          auto const self = weak_self.lock();
+          return self == nullptr || self->connection_closed_;
+        };
         settings_->http_req_cb_(parser_.release(), std::move(cb),
                                 derived().is_ssl());
       } else {
@@ -216,7 +219,7 @@ struct http_session {
 
     write_active_ = false;
     if (ec) {
-      *connection_closed_ = true;
+      connection_closed_ = true;
       return fail(ec, "write");
     }
 
@@ -231,10 +234,12 @@ struct http_session {
       // Read another request
       do_read();
     }
+
+    send_next_response();
   }
 
   void send_next_response() {
-    if (write_active_) {
+    if (write_active_ || connection_closed_) {
       return;
     }
     queue_.send_next();
@@ -242,8 +247,7 @@ struct http_session {
 
   queue queue_;
   bool write_active_{false};
-  std::shared_ptr<std::atomic_bool> connection_closed_{
-      std::make_shared<std::atomic_bool>(false)};
+  std::atomic_bool connection_closed_{false};
 
   boost::beast::flat_buffer buffer_;
 
