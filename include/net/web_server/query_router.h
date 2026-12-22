@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -14,7 +15,6 @@
 
 #include "boost/asio/post.hpp"
 #include "boost/fiber/buffered_channel.hpp"
-#include "boost/json.hpp"
 #include "boost/url.hpp"
 
 #include "openapi/bad_request_exception.h"
@@ -32,6 +32,18 @@
 
 namespace net {
 
+template <typename T>
+T parse_request(std::string_view const body) {
+  auto x = T{};
+  from_json(body, x);
+  return x;
+}
+
+template <typename T>
+std::string serialize_response(T const& content) {
+  return to_json(content);
+}
+
 using request = web_server::http_req_t;
 using reply = web_server::http_res_t;
 
@@ -41,10 +53,9 @@ struct route_request : public request {
 };
 
 template <typename T>
-concept JSON =
-    boost::json::has_value_to<T>::value &&
-    boost::json::has_value_from<T>::value &&
-    !std::is_same_v<T, std::string>;  // avoid ambiguity with string handlers
+concept JSON = requires(T const& c) {
+  { to_json(c) } -> std::same_as<std::string>;
+};
 
 template <typename T>
 concept StatusResponse =
@@ -239,7 +250,7 @@ struct query_router {
                    auto [status, content] = fn(req.body());
                    auto res =
                        net::web_server::string_res_t{status, req.version()};
-                   set_response_body(res, req, content);
+                   set_response_body(res, req, std::move(content));
                    res.keep_alive(req.keep_alive());
                    return res;
                  });
@@ -252,7 +263,7 @@ struct query_router {
                    auto [status, content] = fn(boost::url_view{req.target()});
 
                    auto res = web_server::string_res_t{status, req.version()};
-                   set_response_body(res, req, content);
+                   set_response_body(res, req, std::move(content));
                    res.keep_alive(req.keep_alive());
                    return res;
                  });
@@ -264,14 +275,11 @@ struct query_router {
         "POST", path_regex,
         [fn = std::forward<Fn>(fn)](web_server::http_req_t const& req,
                                     bool is_ssl) -> reply {
-          auto [status, content] =
-              fn(boost::json::value_to<std::decay_t<utl::first_argument<Fn>>>(
-                  boost::json::parse(req.body())));
+          auto [status, content] = fn(
+              parse_request<std::decay_t<utl::first_argument<Fn>>>(req.body()));
           auto res = net::web_server::string_res_t{status, req.version()};
           res.set(boost::beast::http::field::content_type, "application/json");
-          set_response_body(
-              res, req,
-              boost::json::serialize(boost::json::value_from(content)));
+          set_response_body(res, req, serialize_response(content));
           res.keep_alive(req.keep_alive());
           return res;
         });
@@ -279,19 +287,17 @@ struct query_router {
 
   template <JsonUrlPostHandler Fn>
   query_router& post(std::string const& path_regex, Fn&& fn) {
-    namespace json = boost::json;
     return route(
         "POST", path_regex,
         [fn = std::forward<Fn>(fn)](route_request const& req, bool) -> reply {
           auto const content =
               fn(boost::urls::url_view{req.target()},
-                 json::value_to<std::decay_t<utl::second_argument<Fn>>>(
-                     json::parse(req.body())));
+                 parse_request<std::decay_t<utl::second_argument<Fn>>>(
+                     req.body()));
           auto res = net::web_server::string_res_t{
               boost::beast::http::status::ok, req.version()};
           res.set(boost::beast::http::field::content_type, "application/json");
-          set_response_body(res, req,
-                            json::serialize(json::value_from(content)));
+          set_response_body(res, req, serialize_response(content));
           res.keep_alive(req.keep_alive());
           return res;
         });
@@ -299,7 +305,6 @@ struct query_router {
 
   template <JsonGetHandler Fn>
   query_router& get(std::string const& path_regex, Fn&& fn) {
-    namespace json = boost::json;
     return route("GET", path_regex,
                  [fn = std::forward<Fn>(fn)](route_request const& req, bool) {
                    auto [status, content] = fn(boost::url_view{req.target()});
@@ -307,8 +312,7 @@ struct query_router {
                    auto res = web_server::string_res_t{status, req.version()};
                    res.set(boost::beast::http::field::content_type,
                            "application/json");
-                   set_response_body(
-                       res, req, json::serialize(json::value_from(content)));
+                   set_response_body(res, req, serialize_response(content));
                    res.keep_alive(req.keep_alive());
                    return res;
                  });
@@ -341,27 +345,20 @@ struct query_router {
       return exec_.exec(
           [this, route, is_ssl, r = std::move(route_req)]() {
             reply rep;
-            using namespace boost::json;
             try {
               rep = route->request_handler_(r, is_ssl);
             } catch (openapi::bad_request_exception const& e) {
-              rep = bad_request_response(r,
-                                         serialize(value{{"error", e.what()}}));
+              rep = bad_request_response(r, error_json(e.what()));
             } catch (net::not_found_exception const& e) {
-              rep =
-                  not_found_response(r, serialize(value{{"error", e.what()}}));
+              rep = not_found_response(r, error_json(e.what()));
             } catch (net::bad_request_exception const& e) {
-              rep = bad_request_response(r,
-                                         serialize(value{{"error", e.what()}}));
+              rep = bad_request_response(r, error_json(e.what()));
             } catch (net::too_many_exception const& e) {
-              rep = unprocessable_entity_response(
-                  r, serialize(value{{"error", e.what()}}));
+              rep = unprocessable_entity_response(r, error_json(e.what()));
             } catch (std::exception const& e) {
-              rep = server_error_response(
-                  r, serialize(value{{"error", e.what()}}));
+              rep = server_error_response(r, error_json(e.what()));
             } catch (...) {
-              rep = server_error_response(
-                  r, serialize(value{{"error", "Unknown error"}}));
+              rep = server_error_response(r, error_json("Unknown error"));
             }
             if (reply_hook_) {
               try {
@@ -383,9 +380,8 @@ struct query_router {
           },
           std::move(cb));
     } catch (...) {
-      auto rep = reply{bad_request_response(
-          req, serialize(
-                   boost::json::value{{"error", "malformed URI or request"}}))};
+      auto rep = reply{
+          bad_request_response(req, error_json("malformed URI or request"))};
       if (reply_hook_) {
         reply_hook_(rep);
       }

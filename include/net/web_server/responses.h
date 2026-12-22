@@ -9,6 +9,8 @@
 
 namespace net {
 
+std::string error_json(std::string_view msg);
+
 web_server::string_res_t string_response(
     web_server::http_req_t const& req, std::string_view text,
     boost::beast::http::status status = boost::beast::http::status::ok,

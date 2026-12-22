@@ -1,12 +1,18 @@
 #include "net/web_server/responses.h"
 
 #include "boost/beast/version.hpp"
+#include "boost/json/serialize.hpp"
+#include "boost/json/value.hpp"
 
 #include "net/web_server/content_encoding.h"
 
 namespace http = boost::beast::http;
 
 namespace net {
+
+std::string error_json(std::string_view const msg) {
+  return boost::json::serialize(boost::json::object{{"error", msg}});
+}
 
 web_server::string_res_t string_response(web_server::http_req_t const& req,
                                          std::string_view const text,
@@ -16,7 +22,7 @@ web_server::string_res_t string_response(web_server::http_req_t const& req,
   res.set(http::field::server, BOOST_BEAST_VERSION_STRING);
   res.set(http::field::content_type, content_type);
   res.keep_alive(req.keep_alive());
-  set_response_body(res, req, text);
+  set_response_body(res, req, std::string{text});
   res.prepare_payload();
   return res;
 }

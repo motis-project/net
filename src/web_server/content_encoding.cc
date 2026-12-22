@@ -60,10 +60,10 @@ std::string gzip_content(
 
 void set_response_body(web_server::string_res_t& res,
                        http_content_encoding const encoding,
-                       std::string_view const content) {
+                       std::string&& content) {
   switch (encoding) {
     case http_content_encoding::IDENTITY:
-      res.body() = std::string{content};
+      res.body() = std::move(content);
       break;
     case http_content_encoding::GZIP:
       res.set(http::field::content_encoding, "gzip");
@@ -74,9 +74,10 @@ void set_response_body(web_server::string_res_t& res,
 
 void set_response_body(web_server::string_res_t& res,
                        web_server::http_req_t const& req,
-                       std::string_view const content) {
-  set_response_body(
-      res, select_content_encoding(req[http::field::accept_encoding]), content);
+                       std::string&& content) {
+  set_response_body(res,
+                    select_content_encoding(req[http::field::accept_encoding]),
+                    std::move(content));
 }
 
 }  // namespace net

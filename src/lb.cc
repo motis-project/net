@@ -29,7 +29,6 @@
 #include "boost/beast/ssl.hpp"
 #include "boost/beast/websocket.hpp"
 #include "boost/beast/websocket/ssl.hpp"
-#include "boost/json.hpp"
 #include "boost/url.hpp"
 
 #include "utl/overloaded.h"
@@ -42,7 +41,6 @@
 using tcp = boost::asio::ip::tcp;
 namespace websocket = boost::beast::websocket;
 namespace http = boost::beast::http;
-namespace json = boost::json;
 namespace ssl = boost::asio::ssl;
 using namespace boost::asio;
 

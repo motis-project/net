@@ -22,6 +22,7 @@ target_link_libraries(web-server
   boost
   boost-iostreams
   boost-url
+  boost-json
   openapi
   utl
 )
@@ -38,6 +39,7 @@ target_link_libraries(web-server-tls
   boost
   boost-iostreams
   boost-url
+  boost-json
   utl
   openapi
   ssl
