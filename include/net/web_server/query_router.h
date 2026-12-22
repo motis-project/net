@@ -14,7 +14,7 @@
 #include "utl/verify.h"
 
 #include "boost/asio/post.hpp"
-#include "boost/fiber/buffered_channel.hpp"
+#include "boost/json/fwd.hpp"
 #include "boost/url.hpp"
 
 #include "openapi/bad_request_exception.h"
@@ -33,15 +33,40 @@
 namespace net {
 
 template <typename T>
-T parse_request(std::string_view const body) {
-  auto x = T{};
-  from_json(body, x);
-  return x;
-}
+struct json_writer {};
 
 template <typename T>
-std::string serialize_response(T const& content) {
-  return to_json(content);
+concept BoostJSON = std::is_same_v<std::remove_cvref_t<T>, boost::json::value>;
+
+template <typename T>
+concept WriterJSON = requires(T const& c, boost::urls::url_view const& url) {
+  {
+    json_writer<std::remove_cvref_t<T>>::write(c, url)
+  } -> std::same_as<std::string>;
+};
+
+template <typename T>
+concept JSON = BoostJSON<T> || WriterJSON<T>;
+
+template <typename T>
+T parse_request(std::string_view const body) {
+  if constexpr (BoostJSON<T>) {
+    return parse_json(body);
+  } else {
+    auto x = T{};
+    from_json(body, x);
+    return x;
+  }
+}
+
+template <JSON T>
+std::string serialize_response(T const& content,
+                               boost::urls::url_view const& url) {
+  if constexpr (BoostJSON<T>) {
+    return serialize_json(content);
+  } else {
+    return json_writer<T>::write(content, url);
+  }
 }
 
 using request = web_server::http_req_t;
@@ -50,11 +75,6 @@ using reply = web_server::http_res_t;
 struct route_request : public request {
   route_request(request req) : web_server::http_req_t{std::move(req)} {}
   std::string username_, password_;
-};
-
-template <typename T>
-concept JSON = requires(T const& c) {
-  { to_json(c) } -> std::same_as<std::string>;
 };
 
 template <typename T>
@@ -96,8 +116,6 @@ concept JsonGetHandler = requires(boost::urls::url_view const& url, Fn f) {
   { f(url).second } -> JSON;
 };
 
-// POST handler that receives both the URL (for query params) and the parsed
-// JSON request body, returning the JSON content directly.
 template <typename Fn>
 concept JsonUrlPostHandler = requires(boost::urls::url_view const& url,
                                       utl::second_argument<Fn> body, Fn f) {
@@ -140,50 +158,6 @@ struct asio_exec {
 
   boost::asio::io_context& io_;
   boost::asio::io_context& worker_pool_;
-};
-
-struct fiber_exec {
-  using task_t = std::function<void()>;
-  using channel_t = boost::fibers::buffered_channel<task_t>;
-
-  fiber_exec(boost::asio::io_context& io, channel_t& ch) : io_{io}, ch_{ch} {}
-
-  void exec(auto&& f, net::web_server::http_res_cb_t cb) {
-    auto const result =
-        ch_.try_push([&, f = std::move(f), cb = std::move(cb)]() {
-          auto res = std::make_shared<net::web_server::http_res_t>(f());
-          boost::asio::post(
-              io_, [cb = std::move(cb), res = std::move(res)]() mutable {
-                cb(std::move(*res));
-              });
-        });
-    if (result == boost::fibers::channel_op_status::full) {
-      auto str = web_server::string_res_t{
-          boost::beast::http::status::too_many_requests, 11};
-      str.prepare_payload();
-      auto res = std::make_shared<web_server::http_res_t>(str);
-      boost::asio::post(io_,
-                        [cb = std::move(cb), res = std::move(res)]() mutable {
-                          cb(std::move(*res));
-                        });
-    } else if (result != boost::fibers::channel_op_status::success) {
-      auto str = web_server::string_res_t{
-          boost::beast::http::status::internal_server_error, 11};
-      str.body() = fmt::format(
-          R"({{"error": "channel status {}"}})",
-          static_cast<std::underlying_type_t<boost::fibers::channel_op_status>>(
-              result));
-      str.prepare_payload();
-      auto res = std::make_shared<web_server::http_res_t>(str);
-      boost::asio::post(io_,
-                        [cb = std::move(cb), res = std::move(res)]() mutable {
-                          cb(std::move(*res));
-                        });
-    }
-  }
-
-  boost::asio::io_context& io_;
-  channel_t& ch_;
 };
 
 using route_request_handler = std::function<reply(route_request, bool)>;
@@ -279,7 +253,9 @@ struct query_router {
               parse_request<std::decay_t<utl::first_argument<Fn>>>(req.body()));
           auto res = net::web_server::string_res_t{status, req.version()};
           res.set(boost::beast::http::field::content_type, "application/json");
-          set_response_body(res, req, serialize_response(content));
+          set_response_body(
+              res, req,
+              serialize_response(content, boost::urls::url_view{req.target()}));
           res.keep_alive(req.keep_alive());
           return res;
         });
@@ -297,7 +273,9 @@ struct query_router {
           auto res = net::web_server::string_res_t{
               boost::beast::http::status::ok, req.version()};
           res.set(boost::beast::http::field::content_type, "application/json");
-          set_response_body(res, req, serialize_response(content));
+          set_response_body(
+              res, req,
+              serialize_response(content, boost::urls::url_view{req.target()}));
           res.keep_alive(req.keep_alive());
           return res;
         });
@@ -305,17 +283,19 @@ struct query_router {
 
   template <JsonGetHandler Fn>
   query_router& get(std::string const& path_regex, Fn&& fn) {
-    return route("GET", path_regex,
-                 [fn = std::forward<Fn>(fn)](route_request const& req, bool) {
-                   auto [status, content] = fn(boost::url_view{req.target()});
+    return route(
+        "GET", path_regex,
+        [fn = std::forward<Fn>(fn)](route_request const& req, bool) {
+          auto [status, content] = fn(boost::url_view{req.target()});
 
-                   auto res = web_server::string_res_t{status, req.version()};
-                   res.set(boost::beast::http::field::content_type,
-                           "application/json");
-                   set_response_body(res, req, serialize_response(content));
-                   res.keep_alive(req.keep_alive());
-                   return res;
-                 });
+          auto res = web_server::string_res_t{status, req.version()};
+          res.set(boost::beast::http::field::content_type, "application/json");
+          set_response_body(
+              res, req,
+              serialize_response(content, boost::urls::url_view{req.target()}));
+          res.keep_alive(req.keep_alive());
+          return res;
+        });
   }
 
   void operator()(web_server::http_req_t req, web_server::http_res_cb_t cb,

@@ -1,6 +1,7 @@
 #include "net/web_server/responses.h"
 
 #include "boost/beast/version.hpp"
+#include "boost/json/parse.hpp"
 #include "boost/json/serialize.hpp"
 #include "boost/json/value.hpp"
 
@@ -12,6 +13,14 @@ namespace net {
 
 std::string error_json(std::string_view const msg) {
   return boost::json::serialize(boost::json::object{{"error", msg}});
+}
+
+boost::json::value parse_json(std::string_view const s) {
+  return boost::json::parse(s);
+}
+
+std::string serialize_json(boost::json::value const& v) {
+  return boost::json::serialize(v);
 }
 
 web_server::string_res_t string_response(web_server::http_req_t const& req,

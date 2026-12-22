@@ -4,12 +4,15 @@
 #include <string_view>
 
 #include "boost/beast/http/status.hpp"
+#include "boost/json/fwd.hpp"
 
 #include "net/web_server/web_server.h"
 
 namespace net {
 
 std::string error_json(std::string_view msg);
+boost::json::value parse_json(std::string_view);
+std::string serialize_json(boost::json::value const&);
 
 web_server::string_res_t string_response(
     web_server::http_req_t const& req, std::string_view text,
