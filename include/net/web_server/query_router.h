@@ -14,7 +14,7 @@
 #include "utl/verify.h"
 
 #include "boost/asio/post.hpp"
-#include "boost/json/fwd.hpp"
+#include "boost/json/value.hpp"
 #include "boost/url.hpp"
 
 #include "openapi/bad_request_exception.h"
