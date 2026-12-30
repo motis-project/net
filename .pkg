@@ -1,7 +1,7 @@
 [libressl]
   url=git@github.com:motis-project/libressl.git
-  branch=master
-  commit=660f532fa29e1e934e530f22faa79cf7ea345a40
+  branch=libressl-4.4.1
+  commit=f5efee19153af2cfba363d46c0812006866c0d7b
 [zlib-ng]
   url=git@github.com:motis-project/zlib-ng.git
   branch=develop
